@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PROJECT FAUZAN - QR Scan & SFX</title>
+    <script src="https://unpkg.com/html5-qrcode"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #121212; color: white; text-align: center; padding: 20px; }
+        #reader { width: 100%; max-width: 450px; margin: auto; border: 4px solid #3498db; border-radius: 15px; overflow: hidden; background: black; }
+        #reader video { transform: scaleX(1) !important; }
+        #result { margin-top: 20px; padding: 15px; border-radius: 10px; font-weight: bold; min-height: 50px; max-width: 450px; margin: auto; }
+        .scanning { background: #2c3e50; }
+        .success { background: #27ae60; }
+        .error { background: #c0392b; }
+        .processing { background: #f39c12; }
+        .controls { margin-top: 15px; display: flex; flex-direction: column; gap: 10px; align-items: center; }
+        .btn-group { display: flex; gap: 10px; }
+        button, label { padding: 12px 20px; font-size: 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s; }
+        .btn-switch { background-color: #3498db; color: white; }
+        .btn-upload { background-color: #9b59b6; color: white; display: inline-block; }
+        #qr-input-file { display: none; }
+    </style>
+</head>
+<body>
+
+    <h2>Scan QR Kehadiran</h2>
+    <div id="reader"></div>
+    
+    <div class="controls">
+        <div class="btn-group">
+            <button class="btn-switch" onclick="switchCamera()">🔄 Ganti Kamera</button>
+            <label for="qr-input-file" class="btn-upload">📁 Upload Gambar</label>
+        </div>
+        <input type="file" id="qr-input-file" accept="image/*">
+    </div>
+
+    <div id="result" class="scanning">Siap Memindai...</div>
+
+    <script>
+        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxezBuzK4DSZBVnyWfyxppSxElh2SKI3A6LxsOSy1t525FRw3ynFieV0xe0Qn2zX-MP/exec"; 
+        let isProcessing = false;
+        let html5QrCode;
+        let currentFacingMode = "environment"; 
+
+        // --- INISIALISASI SFX ---
+        // Menggunakan link audio publik yang ringan
+        const sfxScan = new Audio('https://assets.mixkit.co/active_storage/sfx/2568/2568-preview.mp3'); // Bunyi Ding
+        const sfxSuccess = new Audio('https://assets.mixkit.co/active_storage/sfx/1435/1435-preview.mp3'); // Bunyi Success
+        const sfxError = new Audio('https://assets.mixkit.co/active_storage/sfx/2572/2572-preview.mp3'); // Bunyi Error
+
+        function playSound(audio) {
+            audio.currentTime = 0; // Reset ke awal agar bisa bunyi berkali-kali dengan cepat
+            audio.play().catch(e => console.log("Audio play dipending interaksi user"));
+        }
+
+        // Fungsi Utama Kirim Data
+        function processData(decodedText) {
+            if (isProcessing) return;
+            isProcessing = true;
+            
+            // Bunyi saat QR terdeteksi
+            playSound(sfxScan);
+
+            const resultDiv = document.getElementById("result");
+            const dataArray = decodedText.split(",");
+            const payload = { 
+                id: dataArray[0] ? dataArray[0].trim() : "N/A", 
+                nama: dataArray[1] ? dataArray[1].trim() : "Tanpa Nama" 
+            };
+
+            resultDiv.className = "processing";
+            resultDiv.innerHTML = `Mengirim: ${payload.nama}...`;
+
+            fetch(SCRIPT_URL, {
+                method: "POST",
+                mode: "no-cors",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(payload)
+            })
+            .then(() => {
+                // Bunyi saat data masuk ke Google Sheets
+                playSound(sfxSuccess);
+
+                resultDiv.className = "success";
+                resultDiv.innerHTML = `✅ BERHASIL: ${payload.nama} tercatat!`;
+                setTimeout(resetScanner, 3000);
+            })
+            .catch(err => {
+                // Bunyi saat gagal kirim
+                playSound(sfxError);
+
+                resultDiv.className = "error";
+                resultDiv.innerHTML = "❌ Gagal ke Server";
+                setTimeout(resetScanner, 3000);
+            });
+        }
+
+        function resetScanner() {
+            isProcessing = false;
+            document.getElementById("result").className = "scanning";
+            document.getElementById("result").innerHTML = "Siap Memindai...";
+        }
+
+        // --- LOGIKA KAMERA ---
+        function startCamera(mode) {
+            if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+            
+            html5QrCode.start({ facingMode: mode }, { fps: 15, qrbox: 250 }, processData)
+            .catch(err => {
+                document.getElementById("result").innerHTML = "❌ Kamera Error/Izin Ditolak";
+            });
+        }
+
+        async function switchCamera() {
+            if (html5QrCode) {
+                await html5QrCode.stop();
+                currentFacingMode = (currentFacingMode === "environment") ? "user" : "environment";
+                startCamera(currentFacingMode);
+            }
+        }
+
+        // --- LOGIKA UPLOAD FILE ---
+        document.getElementById('qr-input-file').addEventListener('change', e => {
+            if (e.target.files.length === 0) return;
+            
+            const imageFile = e.target.files[0];
+            const resultDiv = document.getElementById("result");
+            
+            resultDiv.innerHTML = "Memproses Gambar...";
+
+            if (!html5QrCode) html5QrCode = new Html5Qrcode("reader");
+
+            html5QrCode.scanFile(imageFile, true)
+                .then(decodedText => {
+                    processData(decodedText);
+                })
+                .catch(err => {
+                    playSound(sfxError); // Bunyi error jika gambar bukan QR
+                    resultDiv.className = "error";
+                    resultDiv.innerHTML = "❌ QR Tidak Terdeteksi di Gambar";
+                    setTimeout(resetScanner, 3000);
+                });
+        });
+
+        window.onload = () => startCamera(currentFacingMode);
+    </script>
+</body>
+</html>
